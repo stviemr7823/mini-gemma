@@ -109,5 +109,102 @@ class MiniGemmaTests(unittest.TestCase):
             self.assertEqual(hits[2].id, b)
             self.assertEqual(hits[2].neighbor_of, a)
 
+    def test_mg03_two_hops_across_sessions(self):
+        with MiniGemma(":memory:") as m:
+            residence = m.remember("Matt lives in Saint Michael.", session="s1")
+            event = m.remember("We had Thanksgiving at my brother's house.", session="s2")
+            relation = m.remember("Matt is my brother.", session="s3")
+            hits = m.recall("Where did we have Thanksgiving?", include_neighbors=False)
+            self.assertEqual([h.id for h in hits], [event, relation, residence])
+            self.assertEqual(hits[1].association_path, (event, relation))
+            self.assertEqual(hits[1].association_terms, ("brother",))
+            self.assertEqual(hits[2].association_path, (event, relation, residence))
+            self.assertEqual(hits[2].association_terms, ("brother", "matt"))
+            packet = m.evidence("Where did we have Thanksgiving?", include_neighbors=False)
+            self.assertIn(f"association_path={event}>{relation}>{residence}", packet)
+            self.assertIn("shared_terms=brother>matt", packet)
+
+    def test_mg03_hop_budget(self):
+        with MiniGemma(":memory:") as m:
+            residence = m.remember("Matt lives in Saint Michael.", session="s1")
+            event = m.remember("We had Thanksgiving at my brother's house.", session="s2")
+            relation = m.remember("Matt is my brother.", session="s3")
+            self.assertEqual([h.id for h in m.recall(
+                "Thanksgiving", include_neighbors=False, association_hops=0
+            )], [event])
+            self.assertEqual([h.id for h in m.recall(
+                "Thanksgiving", include_neighbors=False, association_hops=1
+            )], [event, relation])
+            self.assertEqual([h.id for h in m.recall(
+                "Thanksgiving", include_neighbors=False, association_hops=2
+            )], [event, relation, residence])
+            with self.assertRaises(ValueError):
+                m.recall("Thanksgiving", association_hops=3)
+
+    def test_mg03_no_anonymous_session_association(self):
+        with MiniGemma(":memory:") as m:
+            event = m.remember("Thanksgiving was at brother's house.", session="s1")
+            m.remember("Matt is my brother.")
+            m.remember("Matt lives in Saint Michael.", session="s2")
+            self.assertEqual([h.id for h in m.recall(
+                "Thanksgiving", include_neighbors=False
+            )], [event])
+
+    def test_mg03_corrections_not_reused_as_bridges(self):
+        with MiniGemma(":memory:") as m:
+            residence = m.remember("Matt lives in Saint Michael.", session="s1")
+            event = m.remember("Thanksgiving at my brother's house.", session="s2")
+            old = m.remember("Matt is my brother.", session="s3")
+            newer = m.remember("David is my brother.", session="s3", supersedes=old)
+            hits = m.recall("Thanksgiving", include_neighbors=False)
+            self.assertEqual([h.id for h in hits], [event, newer])
+            self.assertNotIn(old, [h.id for h in hits])
+            self.assertNotIn(residence, [h.id for h in hits])
+
+    def test_mg03_temporal_boundary_is_not_bypassed(self):
+        with MiniGemma(":memory:") as m:
+            event = m.remember("Thanksgiving at my brother's house.", session="s1",
+                               valid_on="2026-11-26")
+            m.remember("Matt is my brother.", session="s2", valid_on="2026-12-07")
+            m.remember("Matt lives in Saint Michael.", session="s3")
+            self.assertEqual([h.id for h in m.recall(
+                "Thanksgiving", include_neighbors=False
+            )], [event])
+            self.assertEqual([h.id for h in m.recall(
+                "Thanksgiving", include_neighbors=False, on_date="2026-11-26"
+            )], [event])
+
+    def test_mg03_different_dates_cannot_bridge_through_undated_record(self):
+        with MiniGemma(":memory:") as m:
+            later = m.remember("Matt lives in Saint Michael.", session="s1",
+                               valid_on="2026-12-07")
+            event = m.remember("Thanksgiving at my brother's house.", session="s2",
+                               valid_on="2026-11-26")
+            relation = m.remember("Matt is my brother.", session="s3")
+            hits = m.recall("Thanksgiving", include_neighbors=False)
+            self.assertEqual([h.id for h in hits], [event, relation])
+            self.assertNotIn(later, [h.id for h in hits])
+
+    def test_mg03_requires_real_shared_terms_not_only_same_question_type(self):
+        with MiniGemma(":memory:") as m:
+            event = m.remember("Thanksgiving at my brother's house.", session="s1")
+            m.remember("The orchestra played a symphony.", session="s2")
+            self.assertEqual([h.id for h in m.recall(
+                "Where was Thanksgiving?", include_neighbors=False
+            )], [event])
+
+    def test_mg03_direct_hits_and_output_cap(self):
+        with MiniGemma(":memory:") as m:
+            m.remember("Matt lives in Saint Michael.", session="s1")
+            event = m.remember("Thanksgiving at my brother's house.", session="s2")
+            m.remember("Matt is my brother.", session="s3")
+            direct = m.remember("The Thanksgiving dinner was memorable.", session="s4")
+            hits = m.recall("Thanksgiving", include_neighbors=False, limit=2)
+            self.assertEqual({h.id for h in hits}, {event, direct})
+            self.assertTrue(all(not h.association_path for h in hits))
+            self.assertLessEqual(len(m.evidence(
+                "Thanksgiving", include_neighbors=False, max_chars=200
+            )), 200)
+
 if __name__ == "__main__":
     unittest.main()
