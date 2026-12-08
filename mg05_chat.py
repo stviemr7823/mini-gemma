@@ -185,6 +185,7 @@ def main() -> None:
     session = args.session or new_session()
     print(f"MG05 | session={session} | {'LIVE' if args.live else 'PREVIEW (no API calls)'}")
     print("/quit exits | /new starts a session | /evidence QUERY previews recall")
+    print("/prompt QUERY shows LM input without sending or saving anything")
     print("/note DATE TEXT saves dated evidence | /remember TEXT saves undated evidence")
     with Continuity(args.db) as chat:
         while True:
@@ -216,6 +217,19 @@ def main() -> None:
                 continue
             if user_text.startswith("/evidence "):
                 print(chat.evidence(user_text[10:], association_hops=args.hops) or "(no matching evidence)")
+                continue
+            if user_text == "/prompt":
+                print("Usage: /prompt QUESTION")
+                continue
+            if user_text.startswith("/prompt "):
+                question = user_text[len("/prompt "):].strip()
+                if not question:
+                    print("Usage: /prompt QUESTION")
+                    continue
+                messages, _ = chat.prompt(question, session=session,
+                                          association_hops=args.hops)
+                print("LM INPUT (inspection only; no API call):")
+                print(json.dumps(messages, indent=2, ensure_ascii=False))
                 continue
             messages, evidence = chat.prompt(user_text, session=session,
                                              association_hops=args.hops)
