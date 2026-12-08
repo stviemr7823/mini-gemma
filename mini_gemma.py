@@ -11,7 +11,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 import re
 import sqlite3
-from typing import Iterable
+from typing import Callable, Iterable
 
 # Question grammar, not a comprehensive language model.
 _STOP = frozenset("""
@@ -281,10 +281,13 @@ class MiniGemma:
         self, question: str, *, max_chars: int = 2200, limit: int = 8,
         on_date: date | str | None = None, hints: Iterable[str] = (),
         include_neighbors: bool = True, association_hops: int = 2,
+        accept: Callable[[Memory], bool] | None = None,
     ) -> str:
         """Compact, attributed evidence packet for an optional LM.
 
         max_chars is a character cap, NOT a guaranteed tokenizer-specific cap.
+        accept optionally omits candidate records from the displayed packet;
+        it does not change the retrieval algorithm.
         """
         if max_chars < 80:
             raise ValueError("Evidence allowance must be at least 80 characters")
@@ -295,6 +298,8 @@ class MiniGemma:
             include_neighbors=include_neighbors,
             association_hops=association_hops,
         ):
+            if accept is not None and not accept(m):
+                continue
             header = f"[memory {m.id}; session={m.session!r}; observed={m.observed_at}"
             if m.valid_on:
                 header += f"; valid_on={m.valid_on}"
