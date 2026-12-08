@@ -32,6 +32,7 @@ class Memory:
     session: str
     valid_on: str | None
     tags: tuple[str, ...]
+    neighbor_of: int | None = None  # Weak session adjacency, not a semantic claim.
 
 
 class MiniGemma:
@@ -81,11 +82,12 @@ class MiniGemma:
         ))[:12]
 
     @staticmethod
-    def _memory(row: sqlite3.Row) -> Memory:
+    def _memory(row: sqlite3.Row, neighbor_of: int | None = None) -> Memory:
         return Memory(
             id=row["id"], text=row["text"], observed_at=row["observed_at"],
             session=row["session"], valid_on=row["valid_on"],
             tags=tuple(x for x in row["tags"].split(" | ") if x),
+            neighbor_of=neighbor_of,
         )
 
     def remember(
@@ -116,13 +118,16 @@ class MiniGemma:
     def recall(
         self, question: str, *, limit: int = 8,
         on_date: date | str | None = None,
-        hints: Iterable[str] = (),
+        hints: Iterable[str] = (), include_neighbors: bool = True,
     ) -> list[Memory]:
         """Search all unsuperseded source observations. No LM or recency cutoff.
 
         on_date is an EXPLICIT strict filter on the event/plan date. Do not
         infer it from the timestamp of the conversation.
         hints can be referents supplied by a caller (e.g. 'John' for 'he').
+        include_neighbors adds at most one adjacent record on each side of
+        a direct hit, within the same NONEMPTY session. These are weak
+        contextual candidates, not independent keyword matches.
         """
         terms = self._terms(" ".join([*hints, question]))
         if not terms or limit <= 0:
@@ -141,7 +146,39 @@ class MiniGemma:
             ORDER BY relevance ASC, m.id DESC
             LIMIT ?
         """, (match, day, day, limit)).fetchall()
-        return [self._memory(r) for r in rows]
+        direct = [self._memory(r) for r in rows]
+        if not include_neighbors or len(direct) >= limit:
+            return direct
+
+        # Context is derived at query time; no inferred facts or graph edges
+        # are stored. Direct evidence always takes priority over neighbors.
+        found = list(direct)
+        seen = {m.id for m in direct}
+        for anchor in direct:
+            if not anchor.session:
+                continue  # Never connect unrelated records with blank sessions.
+            for op, order in (("<", "DESC"), (">", "ASC")):
+                row = self.db.execute(f"""
+                    SELECT m.* FROM memories AS m
+                    WHERE m.session = ? AND m.id {op} ?
+                      AND (? IS NULL OR m.valid_on = ?)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM memories AS newer
+                          WHERE newer.supersedes = m.id
+                      )
+                    ORDER BY m.id {order} LIMIT 1
+                """, (anchor.session, anchor.id, day, day)).fetchone()
+                if row is None or row["id"] in seen:
+                    continue
+                # Never associate two contradictory explicit event dates.
+                if (anchor.valid_on and row["valid_on"]
+                        and anchor.valid_on != row["valid_on"]):
+                    continue
+                seen.add(row["id"])
+                found.append(self._memory(row, neighbor_of=anchor.id))
+                if len(found) >= limit:
+                    return found
+        return found
 
     def recent(self, session: str, *, limit: int = 3) -> list[Memory]:
         """Small conversational window, never substituted for historical search."""
@@ -159,6 +196,7 @@ class MiniGemma:
     def evidence(
         self, question: str, *, max_chars: int = 2200, limit: int = 8,
         on_date: date | str | None = None, hints: Iterable[str] = (),
+        include_neighbors: bool = True,
     ) -> str:
         """Compact, attributed evidence packet for an optional LM.
 
@@ -168,10 +206,15 @@ class MiniGemma:
             raise ValueError("Evidence allowance must be at least 80 characters")
         result: list[str] = []
         used = 0
-        for m in self.recall(question, limit=limit, on_date=on_date, hints=hints):
+        for m in self.recall(
+            question, limit=limit, on_date=on_date, hints=hints,
+            include_neighbors=include_neighbors,
+        ):
             header = f"[memory {m.id}; session={m.session!r}; observed={m.observed_at}"
             if m.valid_on:
                 header += f"; valid_on={m.valid_on}"
+            if m.neighbor_of is not None:
+                header += f"; neighbor_of=memory {m.neighbor_of}"
             header += "]\n"
             chunk = header + m.text + "\n"
             separator = 1 if result else 0
@@ -193,9 +236,9 @@ if __name__ == "__main__":
     # A miniature demonstration; uses an in-memory SQLite database.
     with MiniGemma(":memory:") as gemma:
         gemma.remember("Thanksgiving was at Matt's house in Saint Michael.",
-                       tags=["thanksgiving", "family"], session="nov26")
+                       session="nov26")
         gemma.remember("We ate turkey, stuffing, and mashed potatoes.",
-                       tags=["thanksgiving", "family"], session="nov26")
+                       session="nov26")
         gemma.remember("Dinner tonight is pasta.", tags=["dinner"],
                        valid_on="2026-12-07", session="dec07")
         for question in ("What did we eat at Thanksgiving?", "Where was Thanksgiving?"):
