@@ -4,10 +4,29 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mg05_chat import Continuity, completion, likely_observation, trivial_greeting
+from mg05_chat import (Continuity, completion, likely_observation,
+                       request_as_statement, trivial_greeting)
 
 
 class MG05Tests(unittest.TestCase):
+    def test_request_worded_as_statement_stays_in_transcript_and_old_noise_backfills(self):
+        self.assertTrue(request_as_statement("I was wondering if you could tell me about my day."))
+        self.assertFalse(likely_observation("Let's see what we remember about Thanksgiving dinner."))
+        with Continuity(":memory:") as chat:
+            chat.record_turn("current", "user", "I was wondering if Matt is home.")
+            self.assertEqual(chat.db.execute("SELECT count(*) FROM memories").fetchone()[0], 0)
+            self.assertEqual(len(chat.recent("current")), 1)
+            for n in range(8):
+                chat.note("old", f"I was wondering if Matt knew item {n}.")
+            useful = chat.note("old", "Matt is my brother and lives in Saint Michael; "
+                               "we discussed his home in our family history.")
+            first_six = chat.memory.recall("Matt", limit=6, include_neighbors=False,
+                                           association_hops=0)
+            self.assertNotIn(useful, [m.id for m in first_six])
+            _, evidence = chat.prompt("Matt", session="new", association_hops=0)
+            self.assertIn("Saint Michael", evidence)
+            self.assertNotIn("I was wondering if Matt", evidence)
+
     def test_automatic_index_only_user_statements(self):
         with Continuity(":memory:") as chat:
             chat.record_turn("s1", "user", "Matt is my brother.")
@@ -109,3 +128,4 @@ class MG05Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
