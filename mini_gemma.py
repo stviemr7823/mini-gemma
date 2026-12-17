@@ -293,13 +293,18 @@ class MiniGemma:
             raise ValueError("Evidence allowance must be at least 80 characters")
         result: list[str] = []
         used = 0
+        # Admission filters can reject a candidate. Search a little further
+        # while keeping the delivered source count and character cap fixed.
         for m in self.recall(
-            question, limit=limit, on_date=on_date, hints=hints,
+            question, limit=limit * 2 if accept is not None else limit,
+            on_date=on_date, hints=hints,
             include_neighbors=include_neighbors,
             association_hops=association_hops,
         ):
             if accept is not None and not accept(m):
                 continue
+            if len(result) >= limit:
+                break
             header = f"[memory {m.id}; session={m.session!r}; observed={m.observed_at}"
             if m.valid_on:
                 header += f"; valid_on={m.valid_on}"
@@ -348,3 +353,4 @@ if __name__ == "__main__":
         gemma.remember("Matt is my brother.", session="s3")
         print("\nCROSS-SESSION ASSOCIATIONS:")
         print(gemma.evidence("Where did we have Thanksgiving?", include_neighbors=False))
+

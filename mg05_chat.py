@@ -27,10 +27,21 @@ _GREETING_ONLY = re.compile(
     r"(?:[\s,!.-]+(?:there|everyone|folks|all|mini[-\s]?gemma|gemma))?"
     r"[\s,!.]*", re.IGNORECASE,
 )
+_REQUEST_AS_STATEMENT = re.compile(
+    r"(?:i\s+(?:was\s+)?wonder(?:ing)?\s+(?:if|whether)|"
+    r"i(?:'d|\s+would)\s+like\s+to\s+(?:ask|know)|"
+    r"let'?s\s+(?:see|find\s+out)\s+(?:what|whether|if))\b",
+    re.IGNORECASE,
+)
 
 
 def trivial_greeting(text: str) -> bool:
     return bool(_GREETING_ONLY.fullmatch(text.strip()))
+
+
+def request_as_statement(text: str) -> bool:
+    """Exclude a few observed request forms that lack a question mark."""
+    return bool(_REQUEST_AS_STATEMENT.match(text.strip()))
 
 _QUESTION_START = frozenset({"who", "what", "when", "where", "why", "how", "which",
                              "do", "does", "did", "are", "is", "can", "could",
@@ -41,6 +52,7 @@ def likely_observation(text: str) -> bool:
     """Conservative syntax filter, NOT a fact checker or semantic parser."""
     t = text.strip()
     return (not trivial_greeting(t)
+            and not request_as_statement(t)
             and t.casefold().rstrip(".! ") not in _ACKS
             and (not t.split() or t.split()[0].casefold() not in _QUESTION_START)
             and "?" not in t
@@ -159,7 +171,8 @@ class Continuity:
         admitted = self.memory.evidence(
             question, on_date=on_date, association_hops=association_hops,
             max_chars=1800, limit=6,
-            accept=lambda memory: not trivial_greeting(memory.text),
+            accept=lambda memory: (not trivial_greeting(memory.text)
+                                   and not request_as_statement(memory.text)),
         )
         if admitted or on_date is not None:
             return admitted
@@ -180,9 +193,14 @@ class Continuity:
             "Transcript excerpts labeled unqualified=true are prior user turns, "
             "not established facts: questions, guesses and hypothetical plans "
             "must not be promoted into assertions. "
+            "For personal-history questions, use relevant observations as the "
+            "user's prior words; do not claim the user's projects or experiences "
+            "as your own. For general-knowledge questions, answer normally from "
+            "general knowledge even when these observations are irrelevant. "
             "For current plans, check valid_on against today's date; older plans "
-            "must not be presented as today's plans. When evidence is insufficient, "
-            "say so naturally. Today (system local date): "
+            "must not be presented as today's plans. If the user's history is "
+            "insufficient for a personal question, say so naturally. "
+            "Today (system local date): "
             f"{date.today().isoformat()}.\n\n"
             "Historical observations (may be unrelated):\n"
             + (evidence if evidence else "(none)")
@@ -328,3 +346,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
