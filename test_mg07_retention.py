@@ -7,10 +7,34 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from mg05_chat import Continuity, main
+from mg05_chat import Continuity, main, mixed_observation
 
 
 class MG07Tests(unittest.TestCase):
+    def test_mixed_turn_complements_admitted_memory_without_becoming_fact(self):
+        with Continuity(":memory:") as chat:
+            chat.record_turn("old", "user", "I work Tuesday through Thursday; can you remind me?")
+            chat.record_turn("old", "user", "My workplace is the library.")
+            self.assertEqual(mixed_observation("I work Tuesday through Thursday; can you remind me?"),
+                             "I work Tuesday through Thursday")
+            self.assertEqual(chat.db.execute("SELECT count(*) FROM memories").fetchone()[0], 1)
+            evidence = chat.evidence("What is my work schedule at the library?", exclude_session="new")
+            self.assertIn("My workplace is the library.", evidence)
+            self.assertIn("I work Tuesday through Thursday; can you remind me?", evidence)
+            self.assertIn("candidate_clause=", evidence)
+            self.assertIn("unqualified=true", evidence)
+            self.assertIn("My workplace is the library.", chat.transcript_evidence("library"))
+
+    def test_plain_questions_do_not_crowd_ordinary_evidence(self):
+        with Continuity(":memory:") as chat:
+            chat.record_turn("old", "user", "I work Tuesday through Thursday; can you remind me?")
+            for n in range(12):
+                chat.record_turn(f"q{n}", "user", f"Do I work Tuesday or Friday, question {n}?")
+            evidence = chat.evidence("What is my work schedule?", exclude_session="new")
+            self.assertIn("Tuesday through Thursday", evidence)
+            self.assertNotIn("or Friday", evidence)
+            self.assertLessEqual(len(evidence), 1800)
+
     def test_unadmitted_question_can_be_recovered_without_becoming_fact(self):
         with Continuity(":memory:") as chat:
             chat.record_turn("old", "user", "Did I say I might move to Oslo?")
@@ -101,3 +125,4 @@ class MG07Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

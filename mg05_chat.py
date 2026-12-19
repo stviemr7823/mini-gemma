@@ -47,6 +47,31 @@ def likely_observation(text: str) -> bool:
             and len(re.findall(r"\w+", t)) >= 3)
 
 
+def mixed_observation(text: str) -> str:
+    """Return an explicit declarative clause from a mixed turn, if present.
+
+    This is only a retrieval cue. The original turn remains the source and the
+    clause is never silently admitted to long-term memory.
+    """
+    if "?" not in text:
+        return ""
+    for clause in re.split(r"(?<=[.!?])\s+|;\s*", text.strip()):
+        clause = clause.strip()
+        if clause and likely_observation(clause):
+            return clause
+    return ""
+
+
+def asks_about_prior_words(question: str) -> bool:
+    """An explicit request to recover what the user previously asked or said."""
+    return bool(re.search(
+        r"\b(?:what|whether|did|have)\b.*\b(?:i|we)\b.*"
+        r"\b(?:say|said|ask|asked|mention|mentioned|discuss|discussed)\b"
+        r"|\b(?:what|which)\b.*\b(?:questions?|inquir(?:y|ies))\b",
+        question, re.IGNORECASE,
+    ))
+
+
 def new_session() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:6]
 
@@ -98,7 +123,8 @@ class Continuity:
 
     def transcript_evidence(
         self, question: str, *, exclude_session: str = "", limit: int = 3,
-        max_chars: int = 1800,
+        max_chars: int = 1800, mixed_only: bool = False,
+        unqualified_only: bool = False,
     ) -> str:
         """Find unqualified prior user utterances. Never present as facts."""
         terms = MiniGemma._terms(question)
@@ -111,22 +137,28 @@ class Continuity:
             WHERE transcript_fts MATCH ? AND t.role = 'user'
               AND (? = '' OR t.session <> ?)
             ORDER BY bm25(transcript_fts), t.id DESC LIMIT ?
-        """, (match, exclude_session, exclude_session, limit)).fetchall()
+        """, (match, exclude_session, exclude_session, max(64, limit * 16))).fetchall()
         chunks: list[str] = []
         remaining = max_chars
         for row in rows:
             if trivial_greeting(row['text']):
                 continue
+            cue = mixed_observation(row['text'])
+            if mixed_only and not cue:
+                continue
+            if unqualified_only and likely_observation(row['text']):
+                continue  # The admitted record has its own provenance and rank.
             chunk = (f"[transcript turn {row['id']}; session={row['session']!r}; "
                      f"observed={row['observed_at']}; unqualified=true]\n"
-                     f"{row['text']}\n")
+                     + (f"candidate_clause={cue!r}\n" if cue else "")
+                     + f"{row['text']}\n")
             if len(chunk) + (1 if chunks else 0) > remaining:
                 if chunks:
                     continue
                 chunk = chunk[:max(0, remaining - 1)] + "…"
             chunks.append(chunk)
             remaining -= len(chunk) + (1 if len(chunks) > 1 else 0)
-            if remaining <= 0:
+            if remaining <= 0 or len(chunks) >= limit:
                 break
         return "\n".join(chunks)
 
@@ -161,9 +193,19 @@ class Continuity:
             max_chars=1800, limit=6,
             accept=lambda memory: not trivial_greeting(memory.text),
         )
-        if admitted or on_date is not None:
+        if on_date is not None:
             return admitted
-        return self.transcript_evidence(question, exclude_session=exclude_session)
+        # Preserve the total packet ceiling. Mixed turns can complement admitted
+        # observations; plain questions require an explicit transcript inquiry.
+        room = 1800 - len(admitted) - (1 if admitted else 0)
+        if room < 80:
+            return admitted
+        transcript = self.transcript_evidence(
+            question, exclude_session=exclude_session, max_chars=room,
+            mixed_only=not asks_about_prior_words(question),
+            unqualified_only=True,
+        )
+        return admitted + ("\n" if admitted and transcript else "") + transcript
 
     def prompt(self, question: str, *, session: str,
                on_date: date | str | None = None,
@@ -328,3 +370,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

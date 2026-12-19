@@ -43,6 +43,9 @@ ANCHORS = {
     (52, 9): ("lantern", "The lantern uses a copper hinge."),
     (54, 4): ("copper", "The copper kettle is on the kitchen shelf."),
     (47, 3): ("recital", "My recital is on Wednesday."),
+    (48, 3): ("mixed_schedule", "I work Tuesday through Thursday; can you remind me?"),
+    (48, 4): ("workplace", "My workplace is the library."),
+    (49, 3): ("schedule_question", "Do I work Tuesday or Friday?"),
 }
 
 
@@ -86,6 +89,10 @@ PROBES = (
           expect_empty=True),
     Probe("recital-alias", "When is my performance?", ("recital",),
           note="Expected lexical paraphrase miss: recital != performance."),
+    Probe("mixed-schedule", "What is my work schedule at the library?",
+          ("workplace", "mixed_schedule"),
+          ("schedule_question",),
+          note="Mixed statement stays unqualified; plain inquiry is not evidence."),
 )
 
 # A label refers either to a memory row or to a transcript row, not to an
@@ -277,3 +284,4 @@ def main() -> None:
 
 if __name__ == '__main__':
     main()
+

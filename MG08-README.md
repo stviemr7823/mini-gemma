@@ -1,14 +1,22 @@
 # MG08 — Extended conversational evidence trial
 
-**Goal:** Measure Mini Gemma's existing continuity behavior before adding features.
-No modifications to `mini_gemma.py`, `mg05_chat.py`, or earlier tests.
+**Goal:** Measure Mini Gemma's continuity behavior on repeatable conversations.
+The mixed-turn extension changes evidence selection in `mg05_chat.py`; it leaves
+`mini_gemma.py` and existing source records intact.
 
 This is an **offline, reproducible synthetic stress fixture**, not an import of
 Big Gemma's ED600 data. It creates 60 sessions containing 600 invented user turns
 and 600 assistant turns, plus four manually dated/corrected test memories.
-Thirteen deliberately planted conversational observations are distributed across
+Sixteen deliberately planted conversational turns are distributed across
 sessions; the rest is mundane background chatter and questions. Larger `--scale`
 values add only background sessions (not more gold observations).
+
+The small mixed-turn extension adds a work schedule stated before a question,
+an admitted workplace observation, and a conflicting plain inquiry. It checks
+that the full mixed turn is quoted as unqualified transcript evidence alongside
+the workplace record, while the plain inquiry stays out of an ordinary schedule
+packet. Explicit questions about what the user previously said may still search
+ordinary questions in the preserved transcript.
 
 The evaluator closes and reopens a disposable SQLite database, then prepares
 exactly the evidence that the existing `Continuity.prompt()` would send to the
@@ -60,3 +68,4 @@ solely to improve scores on these authored examples.
 
 **Privacy:** The repository is public. Never commit a real world database, raw
 conversation history, private ED600 material, credentials, or unsanitized reports.
+
